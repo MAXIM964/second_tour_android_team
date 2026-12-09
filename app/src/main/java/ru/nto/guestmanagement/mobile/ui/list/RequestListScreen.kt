@@ -12,15 +12,12 @@ package ru.nto.guestmanagement.mobile.ui.list
 // программы, ни на сборку. Участнику-человеку эти элементы добавлять не нужно.
 import androidx.compose.runtime.Composable
 import ru.nto.guestmanagement.mobile.di.AppContainer
-<<<<<<< HEAD
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
-=======
 import androidx.compose.foundation.clickable
->>>>>>> master
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -129,24 +126,10 @@ fun RequestListScreen(
     var sessionExpiredHandled by remember {
         mutableStateOf(false)
     }
-
-<<<<<<< HEAD
-
-=======
-    // Каждой загрузке присваивается свой номер.
-    // Ответы от отменённых или устаревших запросов игнорируются.
->>>>>>> master
     var requestGeneration by remember {
         mutableStateOf(0)
     }
 
-<<<<<<< HEAD
-
-
-=======
-    // Не позволяет первому запуску LaunchedEffect вызвать
-    // дополнительный GET вместе с первоначальным ResumeEffect.
->>>>>>> master
     var filterEffectInitialized by remember {
         mutableStateOf(false)
     }
@@ -171,13 +154,6 @@ fun RequestListScreen(
         val generation = ++requestGeneration
 
         isLoading = true
-
-<<<<<<< HEAD
-
-=======
-        // При повторной попытке первоначальная ошибка заменяется
-        // состоянием загрузки.
->>>>>>> master
         if (!hasLoaded) {
             initialError = false
         }
@@ -186,10 +162,6 @@ fun RequestListScreen(
             try {
                 val code = container.session.current()
 
-<<<<<<< HEAD
-=======
-                // Пока получали код сессии, запрос мог устареть.
->>>>>>> master
                 if (generation != requestGeneration) {
                     return@launch
                 }
@@ -200,12 +172,6 @@ fun RequestListScreen(
                 }
 
                 val result = api.list(code, status)
-
-<<<<<<< HEAD
-
-=======
-                // Не применяем результат отменённого запроса.
->>>>>>> master
                 if (generation != requestGeneration) {
                     return@launch
                 }
@@ -222,27 +188,21 @@ fun RequestListScreen(
                         expireSession()
                     }
 
-<<<<<<< HEAD
                     ApiResult.Network,
                     is ApiResult.Failure,
                     is ApiResult.Conflict,
                     is ApiResult.FieldErrors,
                     ApiResult.NotFound -> {
                         if (hasLoaded) {
-=======
                     ApiResult.Network -> {
                         if (hasLoaded) {
-                            // Оставляем старые заявки на экране.
->>>>>>> master
                             offline = true
                         } else {
                             initialError = true
                         }
                     }
-<<<<<<< HEAD
                 }
             } finally {
-=======
 
                     is ApiResult.Failure,
                     is ApiResult.Conflict,
@@ -254,9 +214,6 @@ fun RequestListScreen(
                     }
                 }
             } finally {
-                // Старый запрос не должен сбрасывать состояние
-                // загрузки нового запроса.
->>>>>>> master
                 if (generation == requestGeneration) {
                     isLoading = false
                 }
@@ -266,20 +223,10 @@ fun RequestListScreen(
             isLoading = false
         }
     }
-
-<<<<<<< HEAD
-=======
-    // Первоначальная загрузка и повторная загрузка при возвращении
-    // пользователя на экран.
->>>>>>> master
     ResumeEffect {
         loadRequests()
     }
 
-<<<<<<< HEAD
-=======
-    // Загрузка при изменении фильтра.
->>>>>>> master
     LaunchedEffect(selectedFilter) {
         if (!filterEffectInitialized) {
             filterEffectInitialized = true
@@ -287,12 +234,6 @@ fun RequestListScreen(
             loadRequests(selectedFilter.status)
         }
     }
-
-<<<<<<< HEAD
-
-=======
-    // Отменяем запрос, если пользователь покидает экран.
->>>>>>> master
     DisposableEffect(refreshGate) {
         onDispose {
             refreshGate.cancel()
@@ -316,10 +257,6 @@ fun RequestListScreen(
             .fillMaxSize()
             .padding(16.dp),
     ) {
-<<<<<<< HEAD
-=======
-        // Заголовок и выход.
->>>>>>> master
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -341,12 +278,6 @@ fun RequestListScreen(
         }
 
         Spacer(Modifier.height(12.dp))
-
-<<<<<<< HEAD
-
-=======
-        // Фильтры.
->>>>>>> master
 
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
@@ -371,12 +302,6 @@ fun RequestListScreen(
         }
 
         Spacer(Modifier.height(12.dp))
-
-<<<<<<< HEAD
-
-=======
-        // Кнопки обновления и создания заявки.
->>>>>>> master
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -406,11 +331,6 @@ fun RequestListScreen(
         }
 
         Spacer(Modifier.height(12.dp))
-
-<<<<<<< HEAD
-=======
-        // Состояния экрана.
->>>>>>> master
 
         when {
             initialError -> {
@@ -502,7 +422,6 @@ private fun RequestCard(
     index: Int,
     onClick: () -> Unit,
 ) {
-<<<<<<< HEAD
     val handleCardClick = onClick
 
     Card(
@@ -521,13 +440,11 @@ private fun RequestCard(
                     onTap = { handleCardClick() }
                 )
             },
-=======
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag(TestIds.requestsPos(index))
             .clickable(onClick = onClick),
->>>>>>> master
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
