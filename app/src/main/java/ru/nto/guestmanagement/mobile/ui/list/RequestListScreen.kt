@@ -54,6 +54,7 @@ import ru.nto.guestmanagement.mobile.ui.TestIds
 import ru.nto.guestmanagement.mobile.ui.common.StatusLabel
 import ru.nto.guestmanagement.mobile.ui.refresh.RefreshGate
 import ru.nto.guestmanagement.mobile.ui.refresh.ResumeEffect
+
 /**
  * Список заявок. Реализовать: фильтры, сортировку (как отдаёт API), пустое состояние, ошибки и «Нет связи»,
  * ручное обновление, перечитывание при возврате на экран, выход.
@@ -98,6 +99,11 @@ fun RequestListScreen(
         mutableStateOf<List<RequestSummary>>(emptyList())
     }
 
+    // Отдельный кеш для каждого фильтра.
+    var cachedRequests by remember {
+        mutableStateOf<Map<RequestStatus?, List<RequestSummary>>>(emptyMap())
+    }
+
     var isLoading by remember {
         mutableStateOf(false)
     }
@@ -122,14 +128,10 @@ fun RequestListScreen(
         mutableStateOf(false)
     }
 
-    // Каждой загрузке присваивается свой номер.
-    // Ответы от отменённых или устаревших запросов игнорируются.
     var requestGeneration by remember {
         mutableStateOf(0)
     }
 
-    // Не позволяет первому запуску LaunchedEffect вызвать
-    // дополнительный GET вместе с первоначальным ResumeEffect.
     var filterEffectInitialized by remember {
         mutableStateOf(false)
     }
@@ -155,8 +157,6 @@ fun RequestListScreen(
 
         isLoading = true
 
-        // При повторной попытке первоначальная ошибка заменяется
-        // состоянием загрузки.
         if (!hasLoaded) {
             initialError = false
         }
@@ -165,7 +165,6 @@ fun RequestListScreen(
             try {
                 val code = container.session.current()
 
-                // Пока получали код сессии, запрос мог устареть.
                 if (generation != requestGeneration) {
                     return@launch
                 }
@@ -177,7 +176,6 @@ fun RequestListScreen(
 
                 val result = api.list(code, status)
 
-                // Не применяем результат отменённого запроса.
                 if (generation != requestGeneration) {
                     return@launch
                 }
@@ -185,6 +183,7 @@ fun RequestListScreen(
                 when (result) {
                     is ApiResult.Success -> {
                         requests = result.value
+                        cachedRequests = cachedRequests + (status to result.value)
                         hasLoaded = true
                         initialError = false
                         offline = false
@@ -195,11 +194,14 @@ fun RequestListScreen(
                     }
 
                     ApiResult.Network -> {
-                        if (hasLoaded) {
-                            // Оставляем старые заявки на экране.
+                        if (cachedRequests.containsKey(status)) {
+                            requests = cachedRequests[status].orEmpty()
+                            hasLoaded = true
                             offline = true
                         } else {
+                            hasLoaded = false
                             initialError = true
+                            offline = false
                         }
                     }
 
@@ -207,31 +209,28 @@ fun RequestListScreen(
                     is ApiResult.Conflict,
                     is ApiResult.FieldErrors,
                     ApiResult.NotFound -> {
-                        if (!hasLoaded) {
+                        if (!cachedRequests.containsKey(status)) {
+                            hasLoaded = false
                             initialError = true
                         }
                     }
                 }
             } finally {
-                // Старый запрос не должен сбрасывать состояние
-                // загрузки нового запроса.
                 if (generation == requestGeneration) {
                     isLoading = false
                 }
             }
         }
+
         if (job == null && generation == requestGeneration) {
             isLoading = false
         }
     }
 
-    // Первоначальная загрузка и повторная загрузка при возвращении
-    // пользователя на экран.
     ResumeEffect {
         loadRequests()
     }
 
-    // Загрузка при изменении фильтра.
     LaunchedEffect(selectedFilter) {
         if (!filterEffectInitialized) {
             filterEffectInitialized = true
@@ -240,7 +239,6 @@ fun RequestListScreen(
         }
     }
 
-    // Отменяем запрос, если пользователь покидает экран.
     DisposableEffect(refreshGate) {
         onDispose {
             refreshGate.cancel()
@@ -264,8 +262,6 @@ fun RequestListScreen(
             .fillMaxSize()
             .padding(16.dp),
     ) {
-        // Заголовок и выход.
-
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -287,8 +283,6 @@ fun RequestListScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        // Фильтры.
-
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -300,7 +294,13 @@ fun RequestListScreen(
                     onClick = {
                         if (selectedFilter != filter) {
                             cancelCurrentRequest()
+
                             selectedFilter = filter
+
+                            requests = cachedRequests[filter.status].orEmpty()
+                            hasLoaded = cachedRequests.containsKey(filter.status)
+                            initialError = false
+                            offline = false
                         }
                     },
                     label = {
@@ -312,8 +312,6 @@ fun RequestListScreen(
         }
 
         Spacer(Modifier.height(12.dp))
-
-        // Кнопки обновления и создания заявки.
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -343,8 +341,6 @@ fun RequestListScreen(
         }
 
         Spacer(Modifier.height(12.dp))
-
-        // Состояния экрана.
 
         when {
             initialError -> {
