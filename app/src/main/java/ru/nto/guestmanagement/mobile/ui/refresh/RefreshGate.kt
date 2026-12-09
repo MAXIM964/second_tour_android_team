@@ -31,28 +31,29 @@ class RefreshGate {
             return null
         }
 
-        val job = scope.launch(start = CoroutineStart.LAZY) {
+        val newJob = scope.launch(start = CoroutineStart.LAZY) {
             block()
         }
 
-        refreshJob = job
+        refreshJob = newJob
 
-        job.invokeOnCompletion {
+        newJob.invokeOnCompletion {
             synchronized(this@RefreshGate) {
-                if (refreshJob === job) {
+                if (refreshJob === newJob) {
                     refreshJob = null
                 }
             }
         }
 
-        job.start()
+        newJob.start()
 
-        return job
+        return newJob
     }
 
     @Synchronized
     fun cancel() {
-        refreshJob?.cancel()
+        val job = refreshJob
         refreshJob = null
+        job?.cancel()
     }
 }
