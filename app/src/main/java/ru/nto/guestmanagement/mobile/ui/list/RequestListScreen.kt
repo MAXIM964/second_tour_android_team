@@ -3,9 +3,12 @@ package ru.nto.guestmanagement.mobile.ui.list
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,7 +62,7 @@ private val statusFilters = listOf(
     StatusFilter("Отменены", RequestStatus.CANCELLED, TestIds.REQUESTS_FILTER_CANCELLED),
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun RequestListScreen(
     container: AppContainer,
@@ -67,48 +71,19 @@ fun RequestListScreen(
     onLogout: () -> Unit,
     onSessionExpired: () -> Unit,
 ) {
-    val api = remember(container) {
-        RequestsApi(container.httpClient)
-    }
-
+    val api = remember(container) { RequestsApi(container.httpClient) }
     val scope = rememberCoroutineScope()
     val refreshGate = remember { RefreshGate() }
 
-    var selectedFilter by remember {
-        mutableStateOf(statusFilters.first())
-    }
-
-    var requests by remember {
-        mutableStateOf<List<RequestSummary>>(emptyList())
-    }
-
-    var loadedStatuses by remember {
-        mutableStateOf<Set<RequestStatus?>>(emptySet())
-    }
-
-    var isLoading by remember {
-        mutableStateOf(false)
-    }
-
-    var initialError by remember {
-        mutableStateOf(false)
-    }
-
-    var offline by remember {
-        mutableStateOf(false)
-    }
-
-    var isLoggingOut by remember {
-        mutableStateOf(false)
-    }
-
-    var sessionExpiredHandled by remember {
-        mutableStateOf(false)
-    }
-
-    var requestGeneration by remember {
-        mutableStateOf(0)
-    }
+    var selectedFilter by remember { mutableStateOf(statusFilters.first()) }
+    var requests by remember { mutableStateOf<List<RequestSummary>>(emptyList()) }
+    var hasLoadedOnce by remember { mutableStateOf(false) }
+    var isRefreshing by remember { mutableStateOf(false) }
+    var showInitialError by remember { mutableStateOf(false) }
+    var showOfflineBanner by remember { mutableStateOf(false) }
+    var isLoggingOut by remember { mutableStateOf(false) }
+    var sessionExpiredHandled by remember { mutableStateOf(false) }
+    var loadGeneration by remember { mutableIntStateOf(0) }
 
     suspend fun expireSession() {
         if (sessionExpiredHandled) return
@@ -117,78 +92,71 @@ fun RequestListScreen(
         onSessionExpired()
     }
 
-    fun loadRequests(status: RequestStatus? = selectedFilter.status) {
-        if (isLoading || isLoggingOut || sessionExpiredHandled) return
-
-        val generation = ++requestGeneration
-        val hasExistingData = loadedStatuses.contains(status) || requests.isNotEmpty()
-
-        isLoading = true
-        if (!hasExistingData) {
-            initialError = false
+    fun startLoad(targetStatus: RequestStatus?, cancelPrevious: Boolean) {
+        if (isLoggingOut || sessionExpiredHandled) return
+        if (cancelPrevious) {
+            refreshGate.cancel()
         }
+        val generation = ++loadGeneration
 
         val job = refreshGate.launch(scope) {
+            isRefreshing = true
             try {
+                if (generation != loadGeneration) return@launch
                 val code = container.session.current()
-                if (generation != requestGeneration) return@launch
+                if (generation != loadGeneration) return@launch
 
                 if (code == null) {
                     expireSession()
                     return@launch
                 }
 
-                val result = api.list(code, status)
-                if (generation != requestGeneration) return@launch
-
-                when (result) {
+                when (val result = api.list(code, targetStatus)) {
                     is ApiResult.Success -> {
-                        requests = result.value
-                        loadedStatuses = loadedStatuses + status
-                        initialError = false
-                        offline = false
-                    }
-
-                    ApiResult.Unauthorized -> {
-                        expireSession()
-                    }
-
-                    ApiResult.Network,
-                    is ApiResult.Failure -> {
-                        if (loadedStatuses.contains(status) || requests.isNotEmpty()) {
-                            offline = true
-                            initialError = false
-                        } else {
-                            initialError = true
-                            offline = false
+                        if (generation == loadGeneration && selectedFilter.status == targetStatus) {
+                            requests = result.value
+                            hasLoadedOnce = true
+                            showInitialError = false
+                            showOfflineBanner = false
                         }
                     }
 
+                    ApiResult.Unauthorized -> {
+                        if (generation == loadGeneration) {
+                            expireSession()
+                        }
+                    }
+
+                    ApiResult.Network,
+                    is ApiResult.Failure,
                     is ApiResult.Conflict,
                     is ApiResult.FieldErrors,
                     ApiResult.NotFound -> {
-                        if (!loadedStatuses.contains(status) && requests.isEmpty()) {
-                            initialError = true
-                            offline = false
-                        } else {
-                            offline = true
+                        if (generation == loadGeneration && selectedFilter.status == targetStatus) {
+                            if (hasLoadedOnce) {
+                                showOfflineBanner = true
+                                showInitialError = false
+                            } else {
+                                showInitialError = true
+                                showOfflineBanner = false
+                            }
                         }
                     }
                 }
             } finally {
-                if (generation == requestGeneration) {
-                    isLoading = false
+                if (generation == loadGeneration) {
+                    isRefreshing = false
                 }
             }
         }
 
-        if (job == null && generation == requestGeneration) {
-            isLoading = false
+        if (job == null && generation == loadGeneration) {
+            isRefreshing = false
         }
     }
 
     ResumeEffect {
-        loadRequests(selectedFilter.status)
+        startLoad(targetStatus = selectedFilter.status, cancelPrevious = false)
     }
 
     DisposableEffect(refreshGate) {
@@ -200,22 +168,19 @@ fun RequestListScreen(
     fun logout() {
         if (isLoggingOut) return
         isLoggingOut = true
-        requestGeneration++
+        loadGeneration++
         refreshGate.cancel()
-        isLoading = false
-
+        isRefreshing = false
         scope.launch {
             container.session.clear()
             onLogout()
         }
     }
 
-    val hasCurrentFilterLoaded = loadedStatuses.contains(selectedFilter.status)
-
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -224,24 +189,27 @@ fun RequestListScreen(
         ) {
             Text(
                 text = "Заявки",
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.titleLarge,
             )
 
             TextButton(
                 onClick = ::logout,
                 enabled = !isLoggingOut,
-                modifier = Modifier.testTag(TestIds.REQUESTS_LOGOUT),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 32.dp)
+                    .testTag(TestIds.REQUESTS_LOGOUT),
             ) {
                 Text("Выйти")
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(4.dp))
 
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             statusFilters.forEach { filter ->
                 val isSelected = selectedFilter == filter
@@ -249,55 +217,62 @@ fun RequestListScreen(
                     selected = isSelected,
                     onClick = {
                         if (!isSelected) {
-                            requestGeneration++
-                            isLoading = false
                             selectedFilter = filter
-                            initialError = false
-                            offline = false
-                            loadRequests(filter.status)
+                            showInitialError = false
+                            showOfflineBanner = false
+                            isRefreshing = false
+                            startLoad(targetStatus = filter.status, cancelPrevious = true)
                         }
                     },
                     label = {
-                        Text(filter.label)
+                        Text(
+                            text = filter.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                        )
                     },
-                    modifier = Modifier.testTag(filter.tag),
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 0.dp, minHeight = 32.dp)
+                        .testTag(filter.tag),
                 )
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(6.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedButton(
-                onClick = { loadRequests(selectedFilter.status) },
-                enabled = !isLoading && !isLoggingOut,
+                onClick = { startLoad(targetStatus = selectedFilter.status, cancelPrevious = false) },
+                enabled = !isLoggingOut,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier
                     .weight(1f)
+                    .defaultMinSize(minHeight = 36.dp)
                     .testTag(TestIds.REQUESTS_REFRESH),
             ) {
-                Text(
-                    if (isLoading) "Обновление…" else "Обновить"
-                )
+                Text(if (isRefreshing) "Обновление…" else "Обновить")
             }
 
             Button(
                 onClick = onAddRequest,
                 enabled = !isLoggingOut,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier
                     .weight(1f)
+                    .defaultMinSize(minHeight = 36.dp)
                     .testTag(TestIds.REQUESTS_ADD),
             ) {
                 Text("Новая заявка")
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
 
         when {
-            initialError && !hasCurrentFilterLoaded && requests.isEmpty() -> {
+            showInitialError && !hasLoadedOnce -> {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -307,21 +282,16 @@ fun RequestListScreen(
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Text("Не удалось загрузить заявки")
-
                     Spacer(Modifier.height(8.dp))
-
                     Button(
-                        onClick = { loadRequests(selectedFilter.status) },
-                        enabled = !isLoading,
+                        onClick = { startLoad(targetStatus = selectedFilter.status, cancelPrevious = true) },
                     ) {
-                        Text(
-                            if (isLoading) "Загрузка…" else "Повторить"
-                        )
+                        Text("Повторить")
                     }
                 }
             }
 
-            !hasCurrentFilterLoaded && requests.isEmpty() && isLoading -> {
+            !hasLoadedOnce -> {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -334,7 +304,7 @@ fun RequestListScreen(
             }
 
             else -> {
-                if (offline) {
+                if (showOfflineBanner) {
                     Text(
                         text = "Нет связи",
                         modifier = Modifier
@@ -342,11 +312,10 @@ fun RequestListScreen(
                             .testTag(TestIds.REQUESTS_OFFLINE),
                         color = MaterialTheme.colorScheme.error,
                     )
-
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                 }
 
-                if (requests.isEmpty() && hasCurrentFilterLoaded) {
+                if (requests.isEmpty()) {
                     Text(
                         text = "Заявок нет",
                         modifier = Modifier
@@ -359,18 +328,16 @@ fun RequestListScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         itemsIndexed(
                             items = requests,
-                            key = { _, request -> request.id },
-                        ) { index, request ->
+                            key = { _, item -> item.id },
+                        ) { index, item ->
                             RequestCard(
-                                request = request,
+                                item = item,
                                 index = index,
-                                onClick = {
-                                    onOpenDetails(request.id)
-                                },
+                                onClick = { onOpenDetails(item.id) },
                             )
                         }
                     }
@@ -382,7 +349,7 @@ fun RequestListScreen(
 
 @Composable
 private fun RequestCard(
-    request: RequestSummary,
+    item: RequestSummary,
     index: Int,
     onClick: () -> Unit,
 ) {
@@ -393,34 +360,43 @@ private fun RequestCard(
             .clickable(onClick = onClick),
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(
-                text = request.fullName,
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.testTag(TestIds.REQUEST_NAME),
-            )
-
-            Text(
-                text = formatDate(request.validFrom),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag(TestIds.REQUEST_DATE),
-            )
-
-            Text(
-                text = formatInterval(
-                    request.validFrom,
-                    request.validTo,
-                ),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag(TestIds.REQUEST_TIME),
-            )
-
-            StatusLabel(
-                status = request.status,
-                tag = TestIds.REQUEST_STATUS,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = item.fullName,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                        .testTag(TestIds.REQUEST_NAME),
+                )
+                StatusLabel(
+                    status = item.status,
+                    tag = TestIds.REQUEST_STATUS,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = formatDate(item.validFrom),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag(TestIds.REQUEST_DATE),
+                )
+                Text(
+                    text = formatInterval(item.validFrom, item.validTo),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag(TestIds.REQUEST_TIME),
+                )
+            }
         }
     }
 }
